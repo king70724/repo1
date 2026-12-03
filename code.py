@@ -1,7 +1,9 @@
+import pygame
+
 import math
 import random
 
-import pygame
+
 
 
 WIDTH = 1920
@@ -29,7 +31,7 @@ WALLS = [
 class Tank:
     def __init__(
         self, x, y, color, speed, health, armor=0, shot_delay=0.32,
-        shot_damage=38, magazine_size=6, reload_time=2.0, is_player=False
+        shot_damage=38, magazine_size=6, reload_time=5.0, is_player=False
     ):
         self.pos = pygame.Vector2(x, y)
         self.color = color
@@ -163,13 +165,13 @@ class Game:
         tank_options = [
             {"name": "Разведчик", "color": (79, 181, 133), "speed": 350,
              "health": 80, "armor": 30, "shot_delay": 0.24, "shot_damage": 31,
-             "magazine_size": 8, "reload_time": 1.6},
+             "magazine_size": 8, "reload_time": 3.0},
             {"name": "Штурмовик", "color": (83, 180, 122), "speed": 270,
              "health": 110, "armor": 55, "shot_delay": 0.32, "shot_damage": 38,
-             "magazine_size": 6, "reload_time": 2.0},
+             "magazine_size": 6, "reload_time": 5.0},
             {"name": "Тяжёлый", "color": (91, 145, 183), "speed": 215,
              "health": 145, "armor": 85, "shot_delay": 0.43, "shot_damage": 48,
-             "magazine_size": 4, "reload_time": 2.5},
+             "magazine_size": 4, "reload_time": 7.5},
         ]
         self.tank_options = tank_options
         stats = tank_options[self.selected_tank]
