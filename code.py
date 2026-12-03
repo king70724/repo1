@@ -85,12 +85,43 @@ class Tank:
         self.pos = next_pos
 
     def draw(self, screen, font):
-        sprite = pygame.Surface((64, 48), pygame.SRCALPHA)
-        pygame.draw.rect(sprite, (25, 30, 28), (7, 4, 44, 40), border_radius=8)
-        pygame.draw.rect(sprite, self.color, (10, 7, 38, 34), border_radius=7)
-        pygame.draw.line(sprite, (35, 38, 35), (32, 24), (60, 24), 8)
-        pygame.draw.circle(sprite, (188, 195, 164), (32, 24), 12)
-        pygame.draw.circle(sprite, self.color, (32, 24), 8)
+        sprite = pygame.Surface((72, 52), pygame.SRCALPHA)
+
+        shadow = pygame.Surface((72, 52), pygame.SRCALPHA)
+        pygame.draw.ellipse(shadow, (0, 0, 0, 88), (5, 8, 62, 40))
+        screen_shadow = pygame.transform.rotate(shadow, -math.degrees(self.angle))
+        screen.blit(screen_shadow, screen_shadow.get_rect(center=(round(self.pos.x), round(self.pos.y + 3))))
+
+        dark = tuple(max(0, value - 48) for value in self.color)
+        light = tuple(min(255, value + 38) for value in self.color)
+
+        # tracks
+        pygame.draw.rect(sprite, (20, 24, 22), (8, 5, 48, 13), border_radius=6)
+        pygame.draw.rect(sprite, (20, 24, 22), (8, 34, 48, 13), border_radius=6)
+        for track_x in range(12, 53, 8):
+            pygame.draw.rect(sprite, (67, 71, 64), (track_x, 7, 5, 9), border_radius=2)
+            pygame.draw.rect(sprite, (67, 71, 64), (track_x, 36, 5, 9), border_radius=2)
+
+        # hull and front armor
+        pygame.draw.polygon(sprite, dark, [(12, 15), (48, 11), (58, 18), (58, 34), (48, 41), (12, 37)])
+        pygame.draw.polygon(sprite, self.color, [(15, 17), (45, 14), (54, 20), (54, 32), (45, 38), (15, 35)])
+        pygame.draw.line(sprite, light, (18, 18), (43, 15), 3)
+        pygame.draw.rect(sprite, dark, (48, 21, 10, 10), border_radius=3)
+
+        # turret and barrel
+        pygame.draw.rect(sprite, (22, 27, 25), (45, 22, 22, 8), border_radius=3)
+        pygame.draw.circle(sprite, dark, (34, 26), 13)
+        pygame.draw.circle(sprite, light, (34, 26), 10)
+        pygame.draw.circle(sprite, self.color, (34, 26), 7)
+        pygame.draw.rect(sprite, (28, 33, 30), (40, 23, 25, 6), border_radius=3)
+        pygame.draw.rect(sprite, light, (43, 24, 19, 2))
+
+        # small markings
+        if self.is_player:
+            pygame.draw.circle(sprite, (238, 214, 132), (34, 26), 3)
+        else:
+            pygame.draw.rect(sprite, (225, 226, 204), (30, 23, 8, 6), border_radius=2)
+
         rotated = pygame.transform.rotate(sprite, -math.degrees(self.angle))
         screen.blit(rotated, rotated.get_rect(center=(round(self.pos.x), round(self.pos.y))))
 
@@ -155,6 +186,8 @@ class Game:
         self.font = pygame.font.SysFont("arial", 26, bold=True)
         self.small_font = pygame.font.SysFont("arial", 20)
         self.title_font = pygame.font.SysFont("arial", 72, bold=True)
+        self.background_surface = None
+        self.menu_surface = None
         self.running = True
         self.selected_tank = 1
         self.in_menu = True
@@ -187,10 +220,28 @@ class Game:
         ]
         self.bots = [
             Tank(x, y, random.choice([(194, 104, 78), (201, 157, 73), (153, 113, 181)]),
-                 random.randint(130, 170), 100, armor=20, shot_delay=1.6,
+                 random.randint(130, 170), 220, armor=50, shot_delay=1.6,
                  shot_damage=9)
             for x, y in spawn_points
         ]
+        allied_points = [(860, 650), (1060, 650)]
+        self.allies = [
+            Tank(x, y, (74, 158, 196), 180, 120, armor=40,
+                 shot_delay=1.25, shot_damage=20)
+            for x, y in allied_points
+        ]
+        self.ally_states = {
+            ally: {
+                "target": None,
+                "retarget": 0.0,
+                "stuck": 0.0,
+                "angle": random.uniform(-math.pi, math.pi)
+            }
+            for ally in self.allies
+        }
+        self.capture_point = pygame.Vector2(960, 540)
+        self.capture_radius = 150
+        self.capture_progress = 0.0
         self.bot_states = {
             bot: {"mode": "patrol", "turn": random.uniform(-math.pi, math.pi),
                   "timer": random.uniform(0.7, 2.4)}
@@ -259,7 +310,11 @@ class Game:
         if immobilized:
             direction.update(0, 0)
         old_pos = self.player.pos.copy()
-        self.player.move(direction, dt, WALLS, [self.player] + self.bots, self.time)
+        self.player.move(
+            direction, dt, WALLS,
+            [self.player] + self.bots + getattr(self, "allies", []),
+            self.time
+        )
         if self.player.pos.distance_squared_to(old_pos) < 0.01:
             self.repair_timer += dt
             if self.repair_timer >= 10 and self.player.health < self.player.max_health:
@@ -301,33 +356,126 @@ class Game:
     def update_bots(self, dt):
         for bot in self.bots:
             state = self.bot_states[bot]
-            distance = bot.pos.distance_to(self.player.pos)
-            visible = distance < 650 and self.has_line_of_sight(bot.pos, self.player.pos)
+            nearest_target = min(
+                [self.player] + getattr(self, "allies", []),
+                key=lambda target: bot.pos.distance_squared_to(target.pos)
+            )
+            distance = bot.pos.distance_to(nearest_target.pos)
+            visible = distance < 650 and self.has_line_of_sight(
+                bot.pos, nearest_target.pos
+            )
             state["timer"] -= dt
 
             if visible:
                 state["mode"] = "pursue" if distance > 170 else "retreat"
             elif state["timer"] <= 0 or state["mode"] != "patrol":
-                state["mode"] = "patrol"
+                state["mode"] = "capture"
                 state["turn"] = random.uniform(-math.pi, math.pi)
                 state["timer"] = random.uniform(1.0, 2.8)
 
             if state["mode"] == "pursue":
-                direction = self.player.pos - bot.pos
+                direction = nearest_target.pos - bot.pos
             elif state["mode"] == "retreat":
-                direction = bot.pos - self.player.pos
+                direction = bot.pos - nearest_target.pos
+            elif state["mode"] == "capture":
+                direction = self.capture_point - bot.pos
             else:
                 direction = pygame.Vector2(math.cos(state["turn"]), math.sin(state["turn"]))
 
             old_pos = bot.pos.copy()
-            bot.move(direction, dt, WALLS, self.bots + [self.player], self.time)
+            bot.move(
+                direction, dt, WALLS,
+                self.bots + [self.player] + getattr(self, "allies", []),
+                self.time
+            )
             if bot.pos == old_pos and direction.length_squared():
                 state["turn"] = random.uniform(-math.pi, math.pi)
+                state["mode"] = "capture"
 
             bot.shot_cooldown = max(0, bot.shot_cooldown - dt)
             if visible and distance < 600 and bot.shot_cooldown == 0:
-                self.fire(bot, self.player.pos, 9, (255, 140, 105))
+                self.fire(bot, nearest_target.pos, 9, (255, 140, 105))
                 bot.shot_cooldown = random.uniform(1.35, 2.0)
+
+    def update_allies(self, dt):
+        all_movement = [self.player] + self.allies + self.bots
+        for ally in self.allies:
+            state = self.ally_states.setdefault(
+                ally, {
+                    "target": None,
+                    "retarget": 0.0,
+                    "stuck": 0.0,
+                    "angle": random.uniform(-math.pi, math.pi)
+                }
+            )
+            state["retarget"] = max(0.0, state["retarget"] - dt)
+
+            target = state["target"]
+            if (
+                state["retarget"] <= 0
+                or target not in self.bots
+            ):
+                target = min(
+                    self.bots,
+                    key=lambda bot: ally.pos.distance_squared_to(bot.pos),
+                    default=None
+                )
+                state["target"] = target
+                state["retarget"] = 1.0
+
+            if target is not None:
+                distance = ally.pos.distance_to(target.pos)
+                visible = (
+                    distance < 700
+                    and self.has_line_of_sight(ally.pos, target.pos)
+                )
+                if visible:
+                    direction = target.pos - ally.pos
+                else:
+                    direction = self.capture_point - ally.pos
+
+                old_pos = ally.pos.copy()
+                ally.move(direction, dt, WALLS, all_movement, self.time)
+                if ally.pos.distance_squared_to(old_pos) < 0.01:
+                    state["stuck"] += dt
+                    if state["stuck"] >= 0.25:
+                        state["angle"] = random.uniform(-math.pi, math.pi)
+                        fallback = pygame.Vector2(
+                            math.cos(state["angle"]),
+                            math.sin(state["angle"])
+                        )
+                        ally.move(fallback, dt, WALLS, all_movement, self.time)
+                        state["stuck"] = 0.0
+                else:
+                    state["stuck"] = 0.0
+                ally.shot_cooldown = max(0, ally.shot_cooldown - dt)
+                if visible and distance < 620 and ally.shot_cooldown == 0:
+                    self.fire(ally, target.pos, ally.shot_damage, (150, 210, 255))
+                    ally.shot_cooldown = random.uniform(1.0, 1.5)
+            else:
+                ally.move(
+                    self.capture_point - ally.pos, dt,
+                    WALLS, all_movement, self.time
+                )
+
+    def update_capture_point(self, dt):
+        player_inside = self.player.pos.distance_to(self.capture_point) <= self.capture_radius
+        allies_inside = sum(
+            ally.pos.distance_to(self.capture_point) <= self.capture_radius
+            for ally in self.allies
+        )
+        enemies_inside = sum(
+            bot.pos.distance_to(self.capture_point) <= self.capture_radius
+            for bot in self.bots
+        )
+        team_presence = player_inside + allies_inside
+
+        if team_presence > enemies_inside:
+            self.capture_progress = min(100.0, self.capture_progress + dt * 2.5)
+        elif enemies_inside > team_presence:
+            self.capture_progress = max(-100.0, self.capture_progress - dt * 2.5)
+        elif team_presence == 0 and enemies_inside == 0:
+            self.capture_progress += (-self.capture_progress) * dt * 0.5
 
     def update_mines(self):
         remaining = []
@@ -355,7 +503,10 @@ class Game:
             if any(wall.collidepoint(projectile.pos) for wall in WALLS):
                 continue
 
-            targets = self.bots if projectile.owner is self.player else [self.player]
+            if projectile.owner is self.player or projectile.owner in getattr(self, "allies", []):
+                targets = self.bots
+            else:
+                targets = [self.player] + getattr(self, "allies", [])
             hit = False
             for target in targets:
                 if projectile.pos.distance_squared_to(target.pos) <= (
@@ -367,6 +518,9 @@ class Game:
                         self.bots.remove(target)
                         self.bot_states.pop(target)
                         self.kills += 1
+                    elif target.health <= 0 and target in getattr(self, "allies", []):
+                        self.allies.remove(target)
+                        self.ally_states.pop(target, None)
                     break
             if not hit:
                 active.append(projectile)
@@ -378,27 +532,100 @@ class Game:
         self.time += dt
         self.update_player(dt)
         self.update_bots(dt)
+        self.update_allies(dt)
         self.update_mines()
         self.update_projectiles(dt)
+        self.update_capture_point(dt)
         if self.player.health <= 0:
             self.result = "Поражение"
-        elif not self.bots:
+        elif not self.bots or self.capture_progress >= 100:
             self.result = "Победа!"
+        elif self.capture_progress <= -100:
+            self.result = "Поражение"
 
     def draw_background(self):
-        self.screen.fill(BG_COLOR)
-        for x in range(FIELD.left, FIELD.right, 64):
-            pygame.draw.line(self.screen, (36, 63, 49), (x, FIELD.top), (x, FIELD.bottom), 1)
-        for y in range(FIELD.top, FIELD.bottom, 64):
-            pygame.draw.line(self.screen, (36, 63, 49), (FIELD.left, y), (FIELD.right, y), 1)
-        pygame.draw.rect(self.screen, (97, 127, 93), FIELD, 3)
-        for wall in WALLS:
-            pygame.draw.rect(self.screen, (72, 84, 70), wall, border_radius=5)
-            pygame.draw.rect(self.screen, (121, 135, 105), wall, 3, border_radius=5)
-            pygame.draw.line(
-                self.screen, (91, 104, 82),
-                (wall.left + 8, wall.top + 8), (wall.right - 8, wall.top + 8), 2
+        if self.background_surface is None:
+            battlefield = pygame.Surface((WIDTH, HEIGHT))
+            battlefield.fill(BG_COLOR)
+            rng = random.Random(24701)
+
+            for _ in range(120):
+                x = rng.randint(FIELD.left - 20, FIELD.right + 20)
+                y = rng.randint(FIELD.top - 20, FIELD.bottom + 20)
+                radius = rng.randint(12, 45)
+                patch_color = rng.choice(
+                    ((79, 91, 67), (65, 83, 58), (91, 98, 70), (56, 76, 55))
+                )
+                pygame.draw.ellipse(
+                    battlefield, patch_color,
+                    (x - radius, y - radius // 2, radius * 2, radius)
+                )
+
+            for x in range(FIELD.left, FIELD.right, 64):
+                pygame.draw.line(
+                    battlefield, (45, 73, 58),
+                    (x, FIELD.top), (x, FIELD.bottom), 1
+                )
+            for y in range(FIELD.top, FIELD.bottom, 64):
+                pygame.draw.line(
+                    battlefield, (45, 73, 58),
+                    (FIELD.left, y), (FIELD.right, y), 1
+                )
+
+            for _ in range(900):
+                x = rng.randint(FIELD.left, FIELD.right)
+                y = rng.randint(FIELD.top, FIELD.bottom)
+                grain = rng.choice(
+                    ((99, 112, 78), (48, 68, 49),
+                     (116, 124, 88), (38, 59, 45))
+                )
+                battlefield.set_at((x, y), grain)
+
+            for _ in range(70):
+                x = rng.randint(FIELD.left + 12, FIELD.right - 12)
+                y = rng.randint(FIELD.top + 12, FIELD.bottom - 12)
+                if any(wall.collidepoint(x, y) for wall in WALLS):
+                    continue
+                radius = rng.randint(2, 7)
+                pygame.draw.circle(
+                    battlefield, (52, 58, 48), (x + 2, y + 3), radius
+                )
+                pygame.draw.circle(
+                    battlefield, (126, 131, 103), (x, y), radius
+                )
+
+            pygame.draw.rect(
+                battlefield, (30, 45, 34), (0, 0, WIDTH, FIELD.top)
             )
+            pygame.draw.rect(
+                battlefield, (30, 45, 34),
+                (0, FIELD.bottom, WIDTH, HEIGHT - FIELD.bottom)
+            )
+            pygame.draw.rect(battlefield, (18, 30, 23), FIELD, 8)
+            pygame.draw.rect(battlefield, (133, 145, 105), FIELD, 2)
+
+            for wall in WALLS:
+                pygame.draw.rect(
+                    battlefield, (72, 84, 70), wall, border_radius=5
+                )
+                pygame.draw.rect(
+                    battlefield, (121, 135, 105), wall, 3, border_radius=5
+                )
+                pygame.draw.line(
+                    battlefield, (91, 104, 82),
+                    (wall.left + 8, wall.top + 8),
+                    (wall.right - 8, wall.top + 8), 2
+                )
+                for offset in range(wall.left + 14, wall.right - 8, 24):
+                    pygame.draw.line(
+                        battlefield, (50, 61, 50),
+                        (offset, wall.top + 14),
+                        (offset, wall.bottom - 14), 2
+                    )
+
+            self.background_surface = battlefield
+
+        self.screen.blit(self.background_surface, (0, 0))
 
     def draw_hud(self):
         pygame.draw.rect(self.screen, (20, 32, 27), (0, 0, WIDTH, 96))
@@ -407,6 +634,7 @@ class Game:
             f"   БРОНЯ {max(0, int(self.player.armor))}/{self.player.max_armor}"
             f"   |   СНАРЯДЫ {self.player.ammo}/{self.player.magazine_size}"
             f"   |   ПРОТИВНИКИ  {len(self.bots)}"
+            f"   |   СОЮЗНИКИ  {len(self.allies)}"
             f"   |   УНИЧТОЖЕНО  {self.kills}",
             True, (240, 238, 213)
         )
@@ -432,10 +660,38 @@ class Game:
         self.screen.blit(repair, repair.get_rect(topright=(WIDTH - 42, 54)))
 
     def draw_menu(self):
-        self.draw_background()
-        shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-        shade.fill((5, 12, 9, 215))
-        self.screen.blit(shade, (0, 0))
+        if self.menu_surface is None:
+            self.draw_background()
+            self.menu_surface = pygame.Surface((WIDTH, HEIGHT))
+            self.menu_surface.blit(self.screen, (0, 0))
+            shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+            shade.fill((5, 12, 9, 215))
+            self.menu_surface.blit(shade, (0, 0))
+
+            pygame.draw.polygon(
+                self.menu_surface, (12, 18, 16),
+                [(0, 230), (0, 560), (200, 560), (200, 300),
+                 (430, 180), (1490, 180), (1720, 300),
+                 (1720, 560), (WIDTH, 560), (WIDTH, 230)]
+            )
+            pygame.draw.rect(
+                self.menu_surface, (22, 31, 27), (180, 280, 1560, 300)
+            )
+            pygame.draw.line(
+                self.menu_surface, (82, 96, 83),
+                (300, 280), (1620, 280), 5
+            )
+            pygame.draw.line(
+                self.menu_surface, (82, 96, 83),
+                (300, 580), (1620, 580), 5
+            )
+            for x in range(260, 1660, 180):
+                pygame.draw.line(
+                    self.menu_surface, (62, 74, 64),
+                    (x, 280), (x - 100, 580), 3
+                )
+
+        self.screen.blit(self.menu_surface, (0, 0))
         title = self.title_font.render("ТАНКОВЫЙ БОЙ", True, (238, 224, 172))
         subtitle = self.font.render("Выберите танк клавишами 1–3, затем нажмите ENTER", True, (235, 239, 223))
         self.screen.blit(title, title.get_rect(center=(WIDTH // 2, 220)))
@@ -494,6 +750,36 @@ class Game:
             mine.draw(self.screen, self.time)
         for projectile in self.projectiles:
             projectile.draw(self.screen)
+        pygame.draw.circle(
+            self.screen, (44, 190, 232),
+            (round(self.capture_point.x), round(self.capture_point.y)),
+            self.capture_radius, 4
+        )
+        pygame.draw.arc(
+            self.screen, (238, 210, 124),
+            pygame.Rect(
+                round(self.capture_point.x - self.capture_radius),
+                round(self.capture_point.y - self.capture_radius),
+                self.capture_radius * 2,
+                self.capture_radius * 2
+            ),
+            0,
+            math.pi * 2 * max(0.0, min(1.0, abs(self.capture_progress) / 100)),
+            8
+        )
+        capture_text = self.small_font.render(
+            f"ЗАХВАТ ТОЧКИ  {int(abs(self.capture_progress))}%",
+            True, (245, 238, 196)
+        )
+        self.screen.blit(
+            capture_text,
+            capture_text.get_rect(
+                center=(round(self.capture_point.x),
+                        round(self.capture_point.y - self.capture_radius - 20))
+            )
+        )
+        for ally in self.allies:
+            ally.draw(self.screen, self.small_font)
         for bot in self.bots:
             bot.draw(self.screen, self.small_font)
         self.player.draw(self.screen, self.small_font)
