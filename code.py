@@ -2,6 +2,7 @@ import pygame
 
 import math
 import random
+from pathlib import Path
 
 
 
@@ -186,25 +187,84 @@ class Game:
         self.font = pygame.font.SysFont("arial", 26, bold=True)
         self.small_font = pygame.font.SysFont("arial", 20)
         self.title_font = pygame.font.SysFont("arial", 72, bold=True)
+        self.music_tracks = [
+            Path.home() / "Downloads" / "Ozoda_Nursaidova_Ko_k_jiguli.mp3",
+            Path.home() / "Downloads" / "Asxat_Targyn_Mariia_Magdalena_Toi_xit.mp3",
+        ]
+        self.current_music_index = 0
+        self.background_music_path = self.music_tracks[self.current_music_index]
+        self.paused = False
+        self.start_background_music()
         self.background_surface = None
         self.menu_surface = None
+        self.asset_dir = Path(__file__).resolve().parent / "assets"
+        self.menu_background_asset = self.load_optional_image(
+            self.asset_dir / "menu_background.png", (WIDTH, HEIGHT)
+        )
+        self.tank_assets = {
+            "scout": self.load_optional_image(
+                self.asset_dir / "tanks" / "scout.png", (190, 110)
+            ),
+            "assault": self.load_optional_image(
+                self.asset_dir / "tanks" / "assault.png", (190, 110)
+            ),
+            "heavy": self.load_optional_image(
+                self.asset_dir / "tanks" / "heavy.png", (190, 110)
+            ),
+        }
         self.running = True
         self.selected_tank = 1
         self.in_menu = True
+        self.menu_page = "main"
         self.reset()
+
+    @staticmethod
+    def load_optional_image(path, size=None):
+        if not path.is_file():
+            return None
+        image = pygame.image.load(str(path)).convert_alpha()
+        return pygame.transform.smoothscale(image, size) if size else image
+
+    def start_background_music(self):
+        if not self.background_music_path.is_file():
+            raise FileNotFoundError(
+                f"Файл фоновой музыки не найден: {self.background_music_path}"
+            )
+        if pygame.mixer.get_init() is None:
+            pygame.mixer.init()
+        pygame.mixer.music.load(str(self.background_music_path))
+        pygame.mixer.music.set_volume(0.35)
+        pygame.mixer.music.play(loops=-1)
+
+    def switch_music(self):
+        was_paused = self.paused
+        self.current_music_index = (self.current_music_index + 1) % len(self.music_tracks)
+        self.background_music_path = self.music_tracks[self.current_music_index]
+        self.start_background_music()
+        if was_paused:
+            pygame.mixer.music.pause()
+
+    def set_paused(self, paused):
+        if self.paused == paused:
+            return
+        self.paused = paused
+        if paused:
+            pygame.mixer.music.pause()
+        else:
+            pygame.mixer.music.unpause()
 
     def reset(self):
         self.time = 0.0
         tank_options = [
             {"name": "Разведчик", "color": (79, 181, 133), "speed": 350,
              "health": 80, "armor": 30, "shot_delay": 0.24, "shot_damage": 31,
-             "magazine_size": 8, "reload_time": 3.0},
+             "magazine_size": 8, "reload_time": 3.0, "asset": "scout"},
             {"name": "Штурмовик", "color": (83, 180, 122), "speed": 270,
              "health": 110, "armor": 55, "shot_delay": 0.32, "shot_damage": 38,
-             "magazine_size": 6, "reload_time": 5.0},
+             "magazine_size": 6, "reload_time": 5.0, "asset": "assault"},
             {"name": "Тяжёлый", "color": (91, 145, 183), "speed": 215,
              "health": 145, "armor": 85, "shot_delay": 0.43, "shot_damage": 48,
-             "magazine_size": 4, "reload_time": 7.5},
+             "magazine_size": 4, "reload_time": 7.5, "asset": "heavy"},
         ]
         self.tank_options = tank_options
         stats = tank_options[self.selected_tank]
@@ -252,20 +312,62 @@ class Game:
         self.slow_fields = []
         self.kills = 0
         self.mine_cooldown = 0.0
+        self.paused = False
         self.result = None
 
     def handle_events(self):
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 self.running = False
+            elif (
+                event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                and self.paused
+            ):
+                if pygame.Rect(760, 570, 400, 82).collidepoint(event.pos):
+                    self.set_paused(False)
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and self.in_menu:
+                if self.menu_page == "main":
+                    if pygame.Rect(760, 500, 400, 100).collidepoint(event.pos):
+                        self.menu_page = "tanks"
+                else:
+                    first_x = (WIDTH - (380 * 3 + 36 * 2)) // 2
+                    for index in range(len(self.tank_options)):
+                        card = pygame.Rect(first_x + index * 416, 390, 380, 380)
+                        if card.collidepoint(event.pos):
+                            self.selected_tank = index
+                    if pygame.Rect(770, 850, 380, 82).collidepoint(event.pos):
+                        self.reset()
+                        self.in_menu = False
+                    elif pygame.Rect(1170, 850, 240, 82).collidepoint(event.pos):
+                        self.menu_page = "main"
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
-                    self.running = False
-                elif self.in_menu and event.key in (pygame.K_1, pygame.K_2, pygame.K_3):
+                    if self.paused:
+                        self.set_paused(False)
+                    elif self.in_menu and self.menu_page == "tanks":
+                        self.menu_page = "main"
+                    else:
+                        self.running = False
+                elif event.key == pygame.K_m:
+                    self.switch_music()
+                elif (
+                    event.key in (pygame.K_p, pygame.K_SPACE)
+                    and not self.in_menu and not self.result
+                ):
+                    self.set_paused(not self.paused)
+                elif self.paused:
+                    continue
+                elif (
+                    self.in_menu and self.menu_page == "tanks"
+                    and event.key in (pygame.K_1, pygame.K_2, pygame.K_3)
+                ):
                     self.selected_tank = event.key - pygame.K_1
                 elif self.in_menu and event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
-                    self.reset()
-                    self.in_menu = False
+                    if self.menu_page == "main":
+                        self.menu_page = "tanks"
+                    else:
+                        self.reset()
+                        self.in_menu = False
                 elif event.key == pygame.K_r and self.result:
                     self.reset()
                 elif event.key == pygame.K_r and not self.in_menu:
@@ -527,7 +629,7 @@ class Game:
         self.projectiles = active
 
     def update(self, dt):
-        if self.in_menu or self.result:
+        if self.in_menu or self.paused or self.result:
             return
         self.time += dt
         self.update_player(dt)
@@ -627,18 +729,59 @@ class Game:
 
         self.screen.blit(self.background_surface, (0, 0))
 
+    def draw_hud_icon(self, kind, center):
+        x, y = center
+        if kind == "health":
+            pygame.draw.polygon(
+                self.screen, (226, 83, 75),
+                [(x, y + 13), (x - 14, y), (x - 14, y - 6),
+                 (x - 9, y - 12), (x - 4, y - 12), (x, y - 7),
+                 (x + 4, y - 12), (x + 9, y - 12),
+                 (x + 14, y - 6), (x + 14, y)]
+            )
+        elif kind == "armor":
+            pygame.draw.polygon(
+                self.screen, (106, 188, 226),
+                [(x, y - 14), (x + 13, y - 9), (x + 11, y + 4),
+                 (x, y + 14), (x - 11, y + 4), (x - 13, y - 9)]
+            )
+            pygame.draw.line(self.screen, (220, 244, 250), (x, y - 8), (x, y + 8), 2)
+        elif kind == "ammo":
+            pygame.draw.polygon(
+                self.screen, (235, 190, 92),
+                [(x - 7, y + 12), (x - 7, y - 5), (x, y - 14),
+                 (x + 7, y - 5), (x + 7, y + 12)]
+            )
+            pygame.draw.rect(self.screen, (95, 78, 49), (x - 8, y + 7, 16, 5))
+        elif kind in ("enemy", "ally"):
+            color = (226, 111, 84) if kind == "enemy" else (104, 190, 220)
+            pygame.draw.rect(self.screen, (29, 34, 30), (x - 15, y - 10, 30, 20), border_radius=5)
+            pygame.draw.rect(self.screen, color, (x - 11, y - 7, 22, 14), border_radius=4)
+            pygame.draw.rect(self.screen, color, (x + 2, y - 3, 16, 6), border_radius=2)
+            pygame.draw.circle(self.screen, (29, 34, 30), (x - 1, y), 5)
+        elif kind == "kills":
+            pygame.draw.circle(self.screen, (233, 220, 190), (x, y - 3), 12)
+            pygame.draw.rect(self.screen, (233, 220, 190), (x - 10, y + 4, 20, 8), border_radius=3)
+            pygame.draw.circle(self.screen, (45, 48, 41), (x - 4, y - 4), 2)
+            pygame.draw.circle(self.screen, (45, 48, 41), (x + 4, y - 4), 2)
+            pygame.draw.line(self.screen, (45, 48, 41), (x - 5, y + 7), (x + 5, y + 7), 2)
+
     def draw_hud(self):
         pygame.draw.rect(self.screen, (20, 32, 27), (0, 0, WIDTH, 96))
-        status = self.font.render(
-            f"HP {max(0, int(self.player.health))}/{self.player.max_health}"
-            f"   БРОНЯ {max(0, int(self.player.armor))}/{self.player.max_armor}"
-            f"   |   СНАРЯДЫ {self.player.ammo}/{self.player.magazine_size}"
-            f"   |   ПРОТИВНИКИ  {len(self.bots)}"
-            f"   |   СОЮЗНИКИ  {len(self.allies)}"
-            f"   |   УНИЧТОЖЕНО  {self.kills}",
-            True, (240, 238, 213)
-        )
-        self.screen.blit(status, (42, 7))
+        metrics = [
+            ("health", f"{max(0, int(self.player.health))}/{self.player.max_health}"),
+            ("armor", f"{max(0, int(self.player.armor))}/{self.player.max_armor}"),
+            ("ammo", f"{self.player.ammo}/{self.player.magazine_size}"),
+            ("enemy", str(len(self.bots))),
+            ("ally", str(len(self.allies))),
+            ("kills", str(self.kills)),
+        ]
+        x = 42
+        for kind, value in metrics:
+            self.draw_hud_icon(kind, (x + 16, 31))
+            text = self.font.render(value, True, (240, 238, 213))
+            self.screen.blit(text, (x + 38, 7))
+            x += 38 + text.get_width() + 34
         reload_text = (
             f"ПЕРЕЗАРЯДКА {self.player.reload_remaining:.1f} с"
             if self.player.reload_remaining > 0 else "R — перезарядка"
@@ -652,7 +795,8 @@ class Game:
             repair_text = "ПОЧИНКА: стойте на месте 10 с"
         controls = self.small_font.render(
             f"WASD / стрелки — движение    Мышь + ЛКМ — огонь    {reload_text}"
-            f"    Q — замедляющая мина ({mine_text})    ESC — выход",
+            f"    Q — замедляющая мина ({mine_text})    P — пауза"
+            f"    M — следующий трек    ESC — выход",
             True, (205, 215, 192)
         )
         self.screen.blit(controls, (42, 54))
@@ -661,9 +805,15 @@ class Game:
 
     def draw_menu(self):
         if self.menu_surface is None:
-            self.draw_background()
             self.menu_surface = pygame.Surface((WIDTH, HEIGHT))
-            self.menu_surface.blit(self.screen, (0, 0))
+            if self.menu_background_asset is not None:
+                background = pygame.transform.smoothscale(
+                    self.menu_background_asset, (WIDTH, HEIGHT)
+                )
+                self.menu_surface.blit(background, (0, 0))
+            else:
+                self.draw_background()
+                self.menu_surface.blit(self.screen, (0, 0))
             shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
             shade.fill((5, 12, 9, 215))
             self.menu_surface.blit(shade, (0, 0))
@@ -693,43 +843,89 @@ class Game:
 
         self.screen.blit(self.menu_surface, (0, 0))
         title = self.title_font.render("ТАНКОВЫЙ БОЙ", True, (238, 224, 172))
-        subtitle = self.font.render("Выберите танк клавишами 1–3, затем нажмите ENTER", True, (235, 239, 223))
-        self.screen.blit(title, title.get_rect(center=(WIDTH // 2, 220)))
-        self.screen.blit(subtitle, subtitle.get_rect(center=(WIDTH // 2, 320)))
-        card_width, card_height, gap = 380, 380, 36
-        first_x = (WIDTH - (card_width * 3 + gap * 2)) // 2
-        for index, option in enumerate(self.tank_options):
-            x = first_x + index * (card_width + gap)
-            card = pygame.Rect(x, 390, card_width, card_height)
-            selected = index == self.selected_tank
-            pygame.draw.rect(self.screen, (34, 52, 42), card, border_radius=18)
+        self.screen.blit(title, title.get_rect(center=(WIDTH // 2, 250)))
+
+        if self.menu_page == "main":
+            subtitle = self.font.render(
+                "Захвати точку и одержи победу", True, (235, 239, 223)
+            )
+            self.screen.blit(subtitle, subtitle.get_rect(center=(WIDTH // 2, 365)))
+            play_button = pygame.Rect(760, 500, 400, 100)
+            pygame.draw.rect(self.screen, (44, 91, 64), play_button, border_radius=18)
             pygame.draw.rect(
-                self.screen, (236, 214, 137) if selected else (91, 118, 91),
-                card, 4 if selected else 2, border_radius=18
+                self.screen, (236, 214, 137), play_button, 4, border_radius=18
             )
-            name = self.font.render(f"{index + 1}. {option['name']}", True, (245, 240, 218))
-            self.screen.blit(name, name.get_rect(center=(card.centerx, card.top + 55)))
-            preview = Tank(
-                card.centerx, card.top + 135, option["color"], option["speed"],
-                option["health"], option["armor"]
+            play_text = self.font.render("ИГРАТЬ", True, (250, 245, 220))
+            self.screen.blit(play_text, play_text.get_rect(center=play_button.center))
+            hint = self.small_font.render(
+                "ENTER / ИГРАТЬ   •   M — следующий трек   •   ESC — выход",
+                True, (195, 207, 183)
             )
-            preview.draw(self.screen, self.small_font)
-            details = [
-                f"Скорость: {option['speed']}",
-                f"Здоровье: {option['health']}",
-                f"Броня: {option['armor']}",
-                f"Урон: {option['shot_damage']}",
-                f"Боезапас: {option['magazine_size']} снарядов",
-                f"Перезарядка: {option['reload_time']:.1f} с",
-            ]
-            for line_index, text in enumerate(details):
-                line = self.small_font.render(text, True, (220, 228, 209))
-                self.screen.blit(
-                    line, line.get_rect(center=(card.centerx, card.top + 210 + line_index * 26))
+            self.screen.blit(hint, hint.get_rect(center=(WIDTH // 2, 680)))
+        else:
+            subtitle = self.font.render(
+                "Выберите танк: нажмите на карточку или клавишу 1–3",
+                True, (235, 239, 223)
+            )
+            self.screen.blit(subtitle, subtitle.get_rect(center=(WIDTH // 2, 330)))
+            card_width, card_height, gap = 380, 380, 36
+            first_x = (WIDTH - (card_width * 3 + gap * 2)) // 2
+            for index, option in enumerate(self.tank_options):
+                x = first_x + index * (card_width + gap)
+                card = pygame.Rect(x, 390, card_width, card_height)
+                selected = index == self.selected_tank
+                pygame.draw.rect(self.screen, (34, 52, 42), card, border_radius=18)
+                pygame.draw.rect(
+                    self.screen, (236, 214, 137) if selected else (91, 118, 91),
+                    card, 4 if selected else 2, border_radius=18
                 )
-        footer = self.small_font.render("WASD / стрелки — движение   •   Мышь + ЛКМ — огонь   •   Q — мина   •   ESC — выход",
-                                        True, (195, 207, 183))
-        self.screen.blit(footer, footer.get_rect(center=(WIDTH // 2, 820)))
+                name = self.font.render(
+                    f"{index + 1}. {option['name']}", True, (245, 240, 218)
+                )
+                self.screen.blit(name, name.get_rect(center=(card.centerx, card.top + 55)))
+                portrait = self.tank_assets[option["asset"]]
+                if portrait is None:
+                    preview = Tank(
+                        card.centerx, card.top + 135, option["color"], option["speed"],
+                        option["health"], option["armor"]
+                    )
+                    preview.draw(self.screen, self.small_font)
+                else:
+                    self.screen.blit(
+                        portrait, portrait.get_rect(center=(card.centerx, card.top + 135))
+                    )
+                details = [
+                    f"Скорость: {option['speed']}",
+                    f"Здоровье: {option['health']}",
+                    f"Броня: {option['armor']}",
+                    f"Урон: {option['shot_damage']}",
+                    f"Боезапас: {option['magazine_size']} снарядов",
+                    f"Перезарядка: {option['reload_time']:.1f} с",
+                ]
+                for line_index, text in enumerate(details):
+                    line = self.small_font.render(text, True, (220, 228, 209))
+                    self.screen.blit(
+                        line, line.get_rect(
+                            center=(card.centerx, card.top + 210 + line_index * 26)
+                        )
+                    )
+            start_button = pygame.Rect(770, 850, 380, 82)
+            back_button = pygame.Rect(1170, 850, 240, 82)
+            pygame.draw.rect(self.screen, (44, 91, 64), start_button, border_radius=14)
+            pygame.draw.rect(
+                self.screen, (236, 214, 137), start_button, 3, border_radius=14
+            )
+            start_text = self.font.render("НАЧАТЬ БОЙ", True, (250, 245, 220))
+            self.screen.blit(start_text, start_text.get_rect(center=start_button.center))
+            pygame.draw.rect(self.screen, (46, 58, 48), back_button, border_radius=14)
+            pygame.draw.rect(self.screen, (120, 139, 112), back_button, 2, border_radius=14)
+            back_text = self.font.render("НАЗАД", True, (230, 233, 215))
+            self.screen.blit(back_text, back_text.get_rect(center=back_button.center))
+            footer = self.small_font.render(
+                "WASD / стрелки — движение   •   Мышь + ЛКМ — огонь   •   Q — мина",
+                True, (195, 207, 183)
+            )
+            self.screen.blit(footer, footer.get_rect(center=(WIDTH // 2, 1010)))
         pygame.display.flip()
 
     def draw(self):
@@ -784,6 +980,27 @@ class Game:
             bot.draw(self.screen, self.small_font)
         self.player.draw(self.screen, self.small_font)
         self.draw_hud()
+
+        if self.paused:
+            shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+            shade.fill((0, 0, 0, 170))
+            self.screen.blit(shade, (0, 0))
+            title = self.title_font.render("ПАУЗА", True, (248, 231, 167))
+            self.screen.blit(title, title.get_rect(center=(WIDTH // 2, 470)))
+            resume_button = pygame.Rect(760, 570, 400, 82)
+            pygame.draw.rect(self.screen, (44, 91, 64), resume_button, border_radius=14)
+            pygame.draw.rect(
+                self.screen, (236, 214, 137), resume_button, 3, border_radius=14
+            )
+            resume_text = self.font.render("ПРОДОЛЖИТЬ", True, (250, 245, 220))
+            self.screen.blit(
+                resume_text, resume_text.get_rect(center=resume_button.center)
+            )
+            hint = self.small_font.render(
+                "P / ПРОБЕЛ / ESC — продолжить",
+                True, (225, 228, 210)
+            )
+            self.screen.blit(hint, hint.get_rect(center=(WIDTH // 2, 700)))
 
         if self.result:
             shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
