@@ -10,6 +10,8 @@
 интереса и танками. Изображения арены формируются самой игрой, поэтому для
 предпросмотра не нужны сторонние файлы.
 
+![Скриншот игры](assets/images/game_screenshot.png)
+
 ## Режимы
 
 - **Захват точки** — удерживайте центральную зону вместе с союзниками. Победа
@@ -63,11 +65,20 @@ python src/main.py
 
 ## Структура
 
-- `src/main.py` — точка входа
-- `src/game.py` — игровой цикл, меню, интерфейс и игровая логика
-- `src/state_manager.py` — состояния меню, паузы и результата
-- `src/settings.py` — настройки окна, палитра, режимы, карты и баланс
-- `src/player.py` — танки, снаряды и мины
-- `src/enemy.py` — противники и их состояние ИИ
-- `assets/images/`, `assets/sounds/`, `assets/fonts/` — дополнительные игровые
-  ресурсы
+```text
+my_game/
+├── assets/
+│   ├── images/
+│   ├── sounds/
+│   └── fonts/
+├── src/
+│   ├── main.py
+│   ├── settings.py
+│   ├── game.py
+│   ├── state_manager.py
+│   ├── player.py
+│   └── enemy.py
+├── requirements.txt
+├── README.md
+└── code.py
+```
