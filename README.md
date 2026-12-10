@@ -10,7 +10,7 @@
 интереса и танками. Изображения арены формируются самой игрой, поэтому для
 предпросмотра не нужны сторонние файлы.
 
-[![Фото игры](assets/images/game_screenshot.png)](assets/images/game_screenshot.png)
+[![Фото игры](assets/images/game_screenshot.png)]
 
 ## Режимы
 
